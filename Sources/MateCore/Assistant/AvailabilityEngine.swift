@@ -346,7 +346,27 @@ public final class AvailabilityEngine: @unchecked Sendable {
             maxSlots: 2
         )
 
-        // 1. Suggestion to schedule an unplaced meeting task into the best free slot
+        // 1. Suggestion to schedule an unplaced email reply or meeting task into the best free slot
+        let unplacedEmailTask = tasks.first { task in
+            task.status != .completed &&
+            (task.category?.lowercased() == "email reply" || task.title.lowercased().contains("reply") || task.title.lowercased().contains("email")) &&
+            !existingCommitments.contains(where: { $0.taskId == task.id || $0.title == task.title })
+        }
+
+        if let emailTask = unplacedEmailTask, let slot = freeSlots.first {
+            let startStr = slot.startTime.formatted(date: .omitted, time: .shortened)
+            suggestions.append(SmartSuggestion(
+                kind: .scheduleMeeting,
+                title: emailTask.title,
+                detail: "Email follow-up waiting. Knock this out in 15 mins at \(startStr).",
+                actionTitle: "Slot at \(startStr)",
+                iconName: "envelope.badge.fill",
+                targetTaskId: emailTask.id,
+                suggestedStartTime: slot.startTime,
+                suggestedEndTime: slot.startTime.addingTimeInterval(min(emailTask.estimatedDuration, 15 * 60))
+            ))
+        }
+
         let meetingKeywords = ["họp", "gặp", "meeting", "sync", "thảo luận", "1on1"]
         let unplacedMeetingTask = tasks.first { task in
             task.status != .completed &&

@@ -244,7 +244,14 @@ public final class DeterministicCaptureParser: @unchecked Sendable {
         let hasEventKeyword = eventKeywords.contains { lowercased.contains($0) }
         let hasTaskKeyword = taskKeywords.contains { lowercased.contains($0) }
 
-        if lowercased.contains("call") || lowercased.contains("gọi cho") || lowercased.contains("gọi điện") || lowercased.contains("gọi mẹ") || lowercased.contains("gọi ") {
+        if lowercased.contains("reply") || lowercased.contains("respond") || lowercased.contains("email") || lowercased.contains("e-mail") || lowercased.contains("trả lời mail") || lowercased.contains("trả lời email") || lowercased.contains("phản hồi email") {
+            duration = 15 * 60
+            category = "Email Reply"
+            itemType = .task
+            if priority == .medium {
+                priority = .high
+            }
+        } else if lowercased.contains("call") || lowercased.contains("gọi cho") || lowercased.contains("gọi điện") || lowercased.contains("gọi mẹ") || lowercased.contains("gọi ") {
             duration = 15 * 60
             category = "Personal"
             itemType = .task

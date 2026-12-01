@@ -7,6 +7,7 @@ public struct SettingsView: View {
     @State private var iCloudSyncEnabled: Bool = true
     @State private var showingPaywall: Bool = false
     @State private var showingExportAlert: Bool = false
+    @State private var showingShortcutsGuide: Bool = false
 
     public init() {}
 
@@ -75,6 +76,30 @@ public struct SettingsView: View {
                     }
                 }
 
+                Section("Siri & Shortcuts Automation") {
+                    Button {
+                        showingShortcutsGuide = true
+                    } label: {
+                        HStack {
+                            Label("Collect Emails & Notifications", systemImage: "wand.and.stars")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    #if canImport(UIKit)
+                    Button {
+                        if let url = URL(string: "shortcuts://") {
+                            UIApplication.shared.open(url)
+                        }
+                    } label: {
+                        Label("Open Apple Shortcuts", systemImage: "arrow.up.forward.app")
+                    }
+                    #endif
+                }
+
                 Section("Mate Subscription") {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
@@ -137,6 +162,28 @@ public struct SettingsView: View {
             }
             .sheet(isPresented: $showingPaywall) {
                 PaywallView()
+            }
+            .sheet(isPresented: $showingShortcutsGuide) {
+                NavigationStack {
+                    List {
+                        Section("Auto-Remind to Reply to Emails") {
+                            Text("1. Open the Apple Shortcuts app → Automation → +.")
+                            Text("2. Choose Email (When I get an email from VIP / subject).")
+                            Text("3. Add action: 'Remind to Reply Email in Mate' and pass Sender & Subject.")
+                        }
+                        Section("Collect Notifications via Siri / Shortcuts") {
+                            Text("1. Create a Shortcut using 'Collect Notification in Mate'.")
+                            Text("2. Trigger via Share Sheet, Back Tap, or 'Hey Siri, Collect notification in Mate'.")
+                            Text("3. Mate parses deadlines, tags Email Replies, and schedules reminders automatically.")
+                        }
+                    }
+                    .navigationTitle("Siri & Shortcuts")
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showingShortcutsGuide = false }
+                        }
+                    }
+                }
             }
             .alert("Data Export Ready", isPresented: $showingExportAlert) {
                 Button("OK", role: .cancel) {}

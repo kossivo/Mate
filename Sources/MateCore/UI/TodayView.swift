@@ -101,13 +101,12 @@ public struct TodayView: View {
         NavigationStack {
             ZStack(alignment: .bottomTrailing) {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 24) {
                         headerSection
-                        heroCommitmentCard.padding(.horizontal)
-                        prioritiesSection.padding(.horizontal)
-                        timelineSection.padding(.horizontal)
+                        assistantFocusCard.padding(.horizontal)
+                        todayPlanSection.padding(.horizontal)
                     }
-                    .padding(.bottom, 80)
+                    .padding(.bottom, 88)
                 }
 
                 // Floating Bottom Trailing Capture Orb
@@ -304,75 +303,71 @@ public struct TodayView: View {
         .padding(.top, 8)
     }
 
+    private var lockedMeetingsToday: [TimeBlock] {
+        timedCommitments.filter { $0.taskId == nil }
+    }
+
+    private func scheduledBlock(for task: TaskItem) -> TimeBlock? {
+        timedCommitments.first { $0.taskId == task.id }
+    }
+
+    private var topAssistantSuggestion: SmartSuggestion? {
+        availabilityEngine.generateSmartSuggestions(
+            tasks: todayTasks,
+            existingCommitments: todayScheduledBlocks,
+            preferences: UserPreference.load(),
+            targetDate: Date()
+        ).first
+    }
+
     @ViewBuilder
-    private var heroCommitmentCard: some View {
+    private var assistantFocusCard: some View {
         let now = Date()
         let activeBlock = timedCommitments.first(where: { $0.startTime <= now && $0.endTime > now })
         let nextBlock = timedCommitments.first(where: { $0.startTime > now && $0.startTime < endOfToday })
 
-        if let hero = activeBlock ?? nextBlock {
-            let isCurrent = activeBlock != nil
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(isCurrent ? Color.green : MateTheme.assistantPulse)
-                            .frame(width: 7, height: 7)
-                        Text(isCurrent ? "HAPPENING NOW" : "NEXT UP")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .tracking(1)
-                            .foregroundStyle(isCurrent ? Color.green : MateTheme.assistantPulse)
-                    }
-                    Spacer()
-                    Text(hero.startTime.formatted(date: .omitted, time: .shortened) + " – " + hero.endTime.formatted(date: .omitted, time: .shortened))
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(MateTheme.opticWhite)
+        if let active = activeBlock {
+            focusCardShell(
+                eyebrow: "HAPPENING NOW",
+                eyebrowColor: .green,
+                timeText: active.startTime.formatted(date: .omitted, time: .shortened) + " – " + active.endTime.formatted(date: .omitted, time: .shortened),
+                title: active.title,
+                subtitle: active.isLocked ? "Calendar commitment" : "Focus session",
+                actionTitle: nil,
+                action: nil
+            )
+        } else if let suggestion = topAssistantSuggestion {
+            focusCardShell(
+                eyebrow: "MATE SUGGESTS NEXT",
+                eyebrowColor: MateTheme.assistantPulse,
+                timeText: suggestion.suggestedStartTime?.formatted(date: .omitted, time: .shortened),
+                title: suggestion.title,
+                subtitle: suggestion.detail,
+                actionTitle: suggestion.actionTitle,
+                action: {
+                    applyTodaySuggestion(suggestion)
                 }
-
-                Text(hero.title)
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(MateTheme.opticWhite)
-                    .lineLimit(2)
-
-                HStack(spacing: 8) {
-                    if let cat = hero.category {
-                        Text(cat)
-                            .font(.system(size: 10, weight: .semibold))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(MateTheme.elevatedCard)
-                            .foregroundStyle(MateTheme.silverMuted)
-                            .clipShape(Capsule())
-                    }
-                    if hero.isLocked {
-                        Label("Calendar Event", systemImage: "lock.fill")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(MateTheme.slateDim)
-                    } else {
-                        Label("Focus Session", systemImage: "sparkles")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(MateTheme.assistantPulse)
-                    }
-                }
-            }
-            .padding(16)
-            .background(MateTheme.elevatedCard)
-            .clipShape(RoundedRectangle(cornerRadius: MateTheme.cornerRadius))
-            .overlay(
-                RoundedRectangle(cornerRadius: MateTheme.cornerRadius)
-                    .stroke(MateTheme.microBorder, lineWidth: 1)
+            )
+        } else if let next = nextBlock {
+            focusCardShell(
+                eyebrow: "NEXT UP",
+                eyebrowColor: MateTheme.assistantPulse,
+                timeText: next.startTime.formatted(date: .omitted, time: .shortened) + " – " + next.endTime.formatted(date: .omitted, time: .shortened),
+                title: next.title,
+                subtitle: next.isLocked ? "Calendar commitment" : "Scheduled focus",
+                actionTitle: nil,
+                action: nil
             )
         } else {
             HStack(spacing: 12) {
                 Image(systemName: "checkmark.seal.fill")
-                    .font(.system(size: 22))
-                    .foregroundStyle(Color.green.opacity(0.8))
-
+                    .font(.system(size: 20))
+                    .foregroundStyle(Color.green.opacity(0.85))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Schedule Clear")
-                        .font(.system(size: 14, weight: .bold))
+                    Text("You're Clear")
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(MateTheme.opticWhite)
-                    Text("No upcoming meetings today. Prime time for deep work.")
+                    Text("No urgent items or conflicts right now.")
                         .font(.system(size: 12))
                         .foregroundStyle(MateTheme.silverMuted)
                 }
@@ -381,17 +376,71 @@ public struct TodayView: View {
             .padding(14)
             .background(MateTheme.cardBackground)
             .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14)
-                    .stroke(MateTheme.microBorder, lineWidth: 1)
-            )
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(MateTheme.microBorder, lineWidth: 1))
         }
     }
 
-    private var prioritiesSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func focusCardShell(
+        eyebrow: String,
+        eyebrowColor: Color,
+        timeText: String?,
+        title: String,
+        subtitle: String,
+        actionTitle: String?,
+        action: (() -> Void)?
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("TOP PRIORITIES")
+                HStack(spacing: 6) {
+                    Circle().fill(eyebrowColor).frame(width: 6, height: 6)
+                    Text(eyebrow)
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .tracking(1)
+                        .foregroundStyle(eyebrowColor)
+                }
+                Spacer()
+                if let timeText {
+                    Text(timeText)
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(MateTheme.silverMuted)
+                }
+            }
+
+            Text(title)
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(MateTheme.opticWhite)
+                .lineLimit(2)
+
+            HStack(alignment: .center, spacing: 12) {
+                Text(subtitle)
+                    .font(.system(size: 12))
+                    .foregroundStyle(MateTheme.silverMuted)
+                    .lineLimit(2)
+                Spacer()
+                if let actionTitle, let action {
+                    Button(action: action) {
+                        Text(actionTitle)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(MateTheme.pureBlack)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(MateTheme.opticWhite)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(16)
+        .background(MateTheme.elevatedCard)
+        .clipShape(RoundedRectangle(cornerRadius: MateTheme.cornerRadius))
+        .overlay(RoundedRectangle(cornerRadius: MateTheme.cornerRadius).stroke(MateTheme.microBorder, lineWidth: 1))
+    }
+
+    private var todayPlanSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("TODAY'S PLAN")
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
                     .tracking(1.2)
                     .foregroundStyle(MateTheme.silverMuted)
@@ -403,71 +452,76 @@ public struct TodayView: View {
                         #endif
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                             store.sortTasksByPriority()
-                            toastBanner = "✓ Sorted by priority (Urgent → Low)"
+                            toastBanner = "✓ Sorted by priority"
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
                             withAnimation { toastBanner = nil }
                         }
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.up.arrow.down")
-                                .font(.system(size: 10, weight: .bold))
-                            Text("Sort")
-                                .font(.system(size: 11, weight: .semibold))
-                        }
-                        .foregroundStyle(MateTheme.silverMuted)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3.5)
-                        .background(MateTheme.cardBackground)
-                        .clipShape(Capsule())
-                        .overlay(Capsule().stroke(MateTheme.microBorder, lineWidth: 1))
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(MateTheme.silverMuted)
+                            .padding(6)
+                            .background(MateTheme.cardBackground)
+                            .clipShape(Circle())
+                            .overlay(Circle().stroke(MateTheme.microBorder, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Sort by priority")
                 }
+                Button {
+                    showingPlanSheet = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(Color.yellow)
+                        Text("Optimize")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(MateTheme.opticWhite)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(MateTheme.cardBackground)
+                    .clipShape(Capsule())
+                    .overlay(Capsule().stroke(MateTheme.microBorder, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
             }
 
-            if todayTasks.isEmpty {
+            if pendingTasks.isEmpty && lockedMeetingsToday.isEmpty && completedTasks.isEmpty {
                 HStack(spacing: 10) {
                     Image(systemName: "checkmark.circle")
                         .foregroundStyle(MateTheme.slateDim)
-                    Text("No pending tasks for today. You are in total flow.")
+                    Text("No tasks or meetings today. Tap + to capture.")
                         .font(.subheadline)
                         .foregroundStyle(MateTheme.silverMuted)
                 }
-                .padding(14)
+                .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(MateTheme.cardBackground)
                 .clipShape(RoundedRectangle(cornerRadius: 14))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14)
-                        .stroke(MateTheme.microBorder, lineWidth: 1)
-                )
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(MateTheme.microBorder, lineWidth: 1))
             } else {
                 VStack(spacing: 0) {
-                    if pendingTasks.isEmpty {
-                        HStack(spacing: 10) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
-                            Text("All tasks completed for today!")
-                                .font(.subheadline.bold())
-                                .foregroundStyle(MateTheme.opticWhite)
+                    ForEach(Array(lockedMeetingsToday.enumerated()), id: \.element.id) { index, block in
+                        if index > 0 {
+                            Divider().background(MateTheme.hairlineDivider).padding(.leading, 46)
                         }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        ForEach(Array(pendingTasks.enumerated()), id: \.element.id) { index, task in
-                            if index > 0 {
-                                Divider()
-                                    .background(MateTheme.hairlineDivider)
-                                    .padding(.leading, 46)
-                            }
-                            taskRow(task: task)
-                        }
+                        timelineRow(block: block)
                     }
 
-                    // Collapsible completed tasks section
+                    ForEach(Array(pendingTasks.enumerated()), id: \.element.id) { index, task in
+                        if index > 0 || !lockedMeetingsToday.isEmpty {
+                            Divider().background(MateTheme.hairlineDivider).padding(.leading, 46)
+                        }
+                        taskRow(task: task, scheduled: scheduledBlock(for: task))
+                    }
+
                     if !completedTasks.isEmpty {
-                        Divider().background(MateTheme.hairlineDivider)
+                        if !pendingTasks.isEmpty || !lockedMeetingsToday.isEmpty {
+                            Divider().background(MateTheme.hairlineDivider)
+                        }
                         Button {
                             withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
                                 showingCompletedTasks.toggle()
@@ -497,15 +551,12 @@ public struct TodayView: View {
                 }
                 .background(MateTheme.cardBackground)
                 .clipShape(RoundedRectangle(cornerRadius: 14))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14)
-                        .stroke(MateTheme.microBorder, lineWidth: 1)
-                )
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(MateTheme.microBorder, lineWidth: 1))
             }
         }
     }
 
-    private func taskRow(task: TaskItem) -> some View {
+    private func taskRow(task: TaskItem, scheduled: TimeBlock?) -> some View {
         HStack(spacing: 12) {
             Button {
                 #if canImport(UIKit)
@@ -523,21 +574,32 @@ public struct TodayView: View {
             }
             .buttonStyle(.plain)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(task.title)
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(MateTheme.opticWhite)
                     .lineLimit(2)
 
                 HStack(spacing: 6) {
-                    if let deadline = task.deadline {
+                    if let scheduled {
+                        Text("\(scheduled.startTime.formatted(date: .omitted, time: .shortened)) – \(scheduled.endTime.formatted(date: .omitted, time: .shortened))")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(MateTheme.assistantPulse)
+                    } else if let deadline = task.deadline {
                         Text("Due " + deadline.formatted(date: .omitted, time: .shortened))
                             .font(.system(size: 11))
                             .foregroundStyle(Color.red.opacity(0.85))
+                    } else {
+                        Text("\(Int(task.estimatedDuration / 60))m · Unscheduled")
+                            .font(.system(size: 11))
+                            .foregroundStyle(MateTheme.slateDim)
                     }
-                    Text("\(Int(task.estimatedDuration / 60))m")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(MateTheme.slateDim)
+
+                    if task.category == "Email Reply" {
+                        Image(systemName: "envelope.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(MateTheme.silverMuted)
+                    }
                 }
             }
 
@@ -557,11 +619,16 @@ public struct TodayView: View {
                     }
                 }
             } label: {
-                jewelPriorityBadge(for: task.priority)
+                Circle()
+                    .fill(MateTheme.priorityColor(task.priority))
+                    .frame(width: 9, height: 9)
+                    .padding(8)
+                    .contentShape(Rectangle())
             }
+            .accessibilityLabel("Priority: \(task.priority.title)")
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 11)
+        .padding(.vertical, 12)
     }
 
     private func completedTaskRow(task: TaskItem) -> some View {
@@ -653,70 +720,7 @@ public struct TodayView: View {
         }
     }
 
-    private var timelineSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("TODAY'S SCHEDULE")
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .tracking(1.2)
-                    .foregroundStyle(MateTheme.silverMuted)
-                Spacer()
-                Button {
-                    showingPlanSheet = true
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(Color.yellow)
-                        Text("Optimize")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(MateTheme.opticWhite)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3.5)
-                    .background(MateTheme.cardBackground)
-                    .clipShape(Capsule())
-                    .overlay(Capsule().stroke(MateTheme.microBorder, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-            }
-
-            if timedCommitments.isEmpty {
-                HStack(spacing: 10) {
-                    Image(systemName: "calendar.badge.clock")
-                        .foregroundStyle(MateTheme.slateDim)
-                    Text("No scheduled meetings. Open focus time available.")
-                        .font(.subheadline)
-                        .foregroundStyle(MateTheme.silverMuted)
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(MateTheme.cardBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14)
-                        .stroke(MateTheme.microBorder, lineWidth: 1)
-                )
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(timedCommitments.enumerated()), id: \.element.id) { index, block in
-                        if index > 0 {
-                            Divider()
-                                .background(MateTheme.hairlineDivider)
-                                .padding(.leading, 70)
-                        }
-                        timelineRow(block: block)
-                    }
-                }
-                .background(MateTheme.cardBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14)
-                        .stroke(MateTheme.microBorder, lineWidth: 1)
-                )
-            }
-        }
-    }
+    // Unified into todayPlanSection above
 
     private func timelineRow(block: TimeBlock) -> some View {
         HStack(spacing: 12) {
@@ -792,6 +796,73 @@ public struct TodayView: View {
             maxSlots: 3
         )
         availabilityMessage = availabilityEngine.formatInvitationMessage(slots: slots, guestName: nil, locale: "en")
+    }
+
+    private func applyTodaySuggestion(_ suggestion: SmartSuggestion) {
+        #if canImport(UIKit)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        #endif
+
+        switch suggestion.kind {
+        case .scheduleMeeting:
+            if let start = suggestion.suggestedStartTime, let end = suggestion.suggestedEndTime {
+                let task = todayTasks.first { $0.id == suggestion.targetTaskId }
+                let newBlock = TimeBlock(
+                    taskId: task?.id,
+                    title: task?.title ?? suggestion.title,
+                    startTime: start,
+                    endTime: end,
+                    isLocked: false,
+                    category: task?.category ?? "Focus"
+                )
+                store.addBlock(newBlock)
+                withAnimation { toastBanner = "✓ Slotted at \(start.formatted(date: .omitted, time: .shortened))" }
+            }
+
+        case .reschedule:
+            if let blockId = suggestion.targetBlockId, let newStart = suggestion.suggestedStartTime, let newEnd = suggestion.suggestedEndTime {
+                if let idx = store.scheduledBlocks.firstIndex(where: { $0.id == blockId }) {
+                    store.scheduledBlocks[idx].startTime = newStart
+                    store.scheduledBlocks[idx].endTime = newEnd
+                    store.scheduledBlocks.sort { $0.startTime < $1.startTime }
+                    withAnimation { toastBanner = "✓ Moved to \(newStart.formatted(date: .omitted, time: .shortened))" }
+                }
+            } else if let newStart = suggestion.suggestedStartTime {
+                for i in 0..<store.tasks.count where store.tasks[i].status != .completed {
+                    store.tasks[i].deadline = newStart
+                }
+                withAnimation { toastBanner = "✓ Deferred pending tasks to tomorrow" }
+            }
+
+        case .reminder:
+            if let taskId = suggestion.targetTaskId, let task = todayTasks.first(where: { $0.id == taskId }) {
+                let reminderDate = suggestion.suggestedStartTime ?? Date().addingTimeInterval(15 * 60)
+                NotificationManager.shared.scheduleTaskReminder(title: task.title, reminderDate: reminderDate, id: taskId)
+                withAnimation { toastBanner = "✓ Reminder set: \(task.title)" }
+            }
+
+        case .reallocatePriority:
+            showingPlanSheet = true
+
+        case .freeTime:
+            if let start = suggestion.suggestedStartTime, let end = suggestion.suggestedEndTime {
+                let topTask = pendingTasks.first
+                let newBlock = TimeBlock(
+                    taskId: topTask?.id,
+                    title: topTask?.title ?? "Deep Focus",
+                    startTime: start,
+                    endTime: start.addingTimeInterval(min(topTask?.estimatedDuration ?? 30 * 60, end.timeIntervalSince(start))),
+                    isLocked: false,
+                    category: topTask?.category ?? "Focus"
+                )
+                store.addBlock(newBlock)
+                withAnimation { toastBanner = "✓ Planned '\(newBlock.title)' at \(start.formatted(date: .omitted, time: .shortened))" }
+            }
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+            withAnimation { toastBanner = nil }
+        }
     }
 }
 

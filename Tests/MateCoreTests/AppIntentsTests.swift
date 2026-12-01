@@ -21,6 +21,18 @@ struct AppIntentsTests {
 
     @Test func testShortcutsProviderPhrases() {
         let shortcuts = MateShortcutsProvider.appShortcuts
-        #expect(shortcuts.count == 3)
+        #expect(shortcuts.count == 5)
+    }
+
+    @Test func testCollectNotificationIntentExecution() async throws {
+        let intent = CollectNotificationIntent(sourceApp: "Mail", sender: "Alex", message: "Contract approval needed")
+        let result = try await intent.perform()
+        #expect(result.value?.contains("Alex") == true)
+    }
+
+    @Test func testLogEmailFollowUpIntentExecution() async throws {
+        let intent = LogEmailFollowUpIntent(sender: "Sarah", subject: "Q4 Budget")
+        let result = try await intent.perform()
+        #expect(result.value?.contains("Reply to Sarah: Q4 Budget") == true)
     }
 }

@@ -187,4 +187,14 @@ struct DeterministicCaptureParserTests {
         #expect(day == 28)
         #expect(hour == 20, "8h tối must parse to 20:00 (8 PM), not 08:00 AM")
     }
+
+    @Test func testEmailReplyDetectionSetsCategoryAnd15MinDuration() {
+        let parser = DeterministicCaptureParser()
+        let results = parser.parse(text: "Reply email from Sarah about Q4 budget")
+        #expect(results.count == 1)
+        #expect(results[0].category == "Email Reply")
+        #expect(results[0].estimatedDuration == 15 * 60)
+        #expect(results[0].priority == .high)
+        #expect(results[0].itemType == .task)
+    }
 }

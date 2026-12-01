@@ -71,6 +71,12 @@ public final class DataManager: ObservableObject {
         if !tasks.contains(where: { $0.id == task.id }) {
             tasks.append(task)
             NotificationManager.shared.updateBadgeCount(activeTaskCount)
+            if let deadline = task.deadline, deadline > Date() {
+                NotificationManager.shared.scheduleTaskReminder(title: task.title, reminderDate: deadline, id: task.id)
+            } else if task.category == "Email Reply" {
+                let reminderDate = Date().addingTimeInterval(15 * 60)
+                NotificationManager.shared.scheduleTaskReminder(title: task.title, reminderDate: reminderDate, id: task.id)
+            }
         }
     }
 
