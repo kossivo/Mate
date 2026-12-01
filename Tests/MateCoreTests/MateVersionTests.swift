@@ -3,5 +3,5 @@ import Testing
 
 @Test func testVersion() {
     #expect(MateVersion.appName == "Mate")
-    #expect(MateVersion.version == "1.0.0")
+    #expect(MateVersion.version == "1.1.0")
 }

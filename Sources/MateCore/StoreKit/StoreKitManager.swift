@@ -6,6 +6,20 @@ public enum MateTier: String, Codable, Sendable {
     case premium
 }
 
+public enum MatePlanKind: String, Sendable, Codable {
+    case annual
+    case monthly
+    case lifetime
+
+    fileprivate var sortOrder: Int {
+        switch self {
+        case .annual: return 0
+        case .monthly: return 1
+        case .lifetime: return 2
+        }
+    }
+}
+
 public protocol StoreKitManaging: Sendable {
     func isPremiumUnlocked() async -> Bool
     func restorePurchases() async throws -> Bool
@@ -16,8 +30,25 @@ public struct StoreKitProductInfo: Identifiable, Sendable {
     public let displayName: String
     public let description: String
     public let displayPrice: String
-    public let isAnnual: Bool
+    public let planKind: MatePlanKind
+    public var isAnnual: Bool { planKind == .annual }
     public let underlyingProduct: Product?
+
+    public init(
+        id: String,
+        displayName: String,
+        description: String,
+        displayPrice: String,
+        planKind: MatePlanKind,
+        underlyingProduct: Product? = nil
+    ) {
+        self.id = id
+        self.displayName = displayName
+        self.description = description
+        self.displayPrice = displayPrice
+        self.planKind = planKind
+        self.underlyingProduct = underlyingProduct
+    }
 
     public init(
         id: String,
@@ -27,12 +58,14 @@ public struct StoreKitProductInfo: Identifiable, Sendable {
         isAnnual: Bool,
         underlyingProduct: Product? = nil
     ) {
-        self.id = id
-        self.displayName = displayName
-        self.description = description
-        self.displayPrice = displayPrice
-        self.isAnnual = isAnnual
-        self.underlyingProduct = underlyingProduct
+        self.init(
+            id: id,
+            displayName: displayName,
+            description: description,
+            displayPrice: displayPrice,
+            planKind: isAnnual ? .annual : .monthly,
+            underlyingProduct: underlyingProduct
+        )
     }
 }
 
@@ -44,16 +77,16 @@ public final class StoreKitManager: StoreKitManaging, @unchecked Sendable {
     public static let monthlySubscriptionId = "com.mate.app.subscription.monthly"
     public static let yearlySubscriptionId = "com.mate.app.subscription.yearly"
 
+    private static let whitelistKey = "com.mate.isProWhitelisted"
+    private static let freeOptimizeDayKey = "com.mate.lastFreeOptimizeDay"
+
+    private let defaults: UserDefaults
     private var cachedStatus: MateTier = .free
     private var transactionListenerTask: Task<Void, Never>?
 
     /// Whitelist status for simulator and developer testing devices
     public var isWhitelisted: Bool {
-        #if DEBUG || targetEnvironment(simulator)
-        return true
-        #else
-        return UserDefaults.standard.bool(forKey: "com.mate.isProWhitelisted")
-        #endif
+        defaults.bool(forKey: Self.whitelistKey)
     }
 
     public var isPro: Bool {
@@ -66,12 +99,13 @@ public final class StoreKitManager: StoreKitManaging, @unchecked Sendable {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
-    public init() {
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         #if DEBUG || targetEnvironment(simulator)
-        UserDefaults.standard.set(true, forKey: "com.mate.isProWhitelisted")
+        defaults.set(true, forKey: Self.whitelistKey)
         cachedStatus = .premium
         #else
-        if UserDefaults.standard.bool(forKey: "com.mate.isProWhitelisted") {
+        if defaults.bool(forKey: Self.whitelistKey) {
             cachedStatus = .premium
         }
         #endif
@@ -86,7 +120,7 @@ public final class StoreKitManager: StoreKitManaging, @unchecked Sendable {
     }
 
     public func setWhitelisted(_ whitelisted: Bool) {
-        UserDefaults.standard.set(whitelisted, forKey: "com.mate.isProWhitelisted")
+        defaults.set(whitelisted, forKey: Self.whitelistKey)
         if whitelisted {
             cachedStatus = .premium
         } else {
@@ -94,22 +128,48 @@ public final class StoreKitManager: StoreKitManaging, @unchecked Sendable {
         }
     }
 
+    // MARK: - Daily Free Quota Helpers
+
+    private func dayKey(for date: Date) -> String {
+        let components = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        let year = components.year ?? 0
+        let month = components.month ?? 0
+        let day = components.day ?? 0
+        return String(format: "%04d-%02d-%02d", year, month, day)
+    }
+
+    public func canRunFreeOptimizeToday(date: Date = Date()) -> Bool {
+        if isPro { return true }
+        let lastRunDay = defaults.string(forKey: Self.freeOptimizeDayKey)
+        return lastRunDay != dayKey(for: date)
+    }
+
+    public func recordFreeOptimizeRun(date: Date = Date()) {
+        defaults.set(dayKey(for: date), forKey: Self.freeOptimizeDayKey)
+    }
+
     // MARK: - StoreKit 2 Product Fetching
 
     public func fetchAvailableProducts() async -> [StoreKitProductInfo] {
         if !isTestingEnvironment {
-            let productIds = [Self.monthlySubscriptionId, Self.yearlySubscriptionId]
+            let productIds = [Self.yearlySubscriptionId, Self.monthlySubscriptionId, Self.nonConsumablePremiumId]
             if let storeProducts = try? await Product.products(for: productIds), !storeProducts.isEmpty {
                 return storeProducts.map { product in
-                    StoreKitProductInfo(
+                    let kind: MatePlanKind
+                    switch product.id {
+                    case Self.yearlySubscriptionId: kind = .annual
+                    case Self.nonConsumablePremiumId: kind = .lifetime
+                    default: kind = .monthly
+                    }
+                    return StoreKitProductInfo(
                         id: product.id,
                         displayName: product.displayName,
                         description: product.description,
                         displayPrice: product.displayPrice,
-                        isAnnual: product.id == Self.yearlySubscriptionId,
+                        planKind: kind,
                         underlyingProduct: product
                     )
-                }.sorted { $0.isAnnual && !$1.isAnnual }
+                }.sorted { $0.planKind.sortOrder < $1.planKind.sortOrder }
             }
         }
 
@@ -119,16 +179,24 @@ public final class StoreKitManager: StoreKitManaging, @unchecked Sendable {
                 id: Self.yearlySubscriptionId,
                 displayName: "Mate Pro Annual",
                 description: "Full intelligent scheduling & zero telemetry",
-                displayPrice: "$9.99 / yr",
-                isAnnual: true,
+                displayPrice: "$14.99 / yr",
+                planKind: .annual,
                 underlyingProduct: nil
             ),
             StoreKitProductInfo(
                 id: Self.monthlySubscriptionId,
                 displayName: "Mate Pro Monthly",
                 description: "Full intelligent scheduling & zero telemetry",
-                displayPrice: "$1.99 / mo",
-                isAnnual: false,
+                displayPrice: "$2.99 / mo",
+                planKind: .monthly,
+                underlyingProduct: nil
+            ),
+            StoreKitProductInfo(
+                id: Self.nonConsumablePremiumId,
+                displayName: "Mate Pro Lifetime",
+                description: "Pay once, own Mate Pro forever on all your Apple devices",
+                displayPrice: "$39.99 once",
+                planKind: .lifetime,
                 underlyingProduct: nil
             )
         ]

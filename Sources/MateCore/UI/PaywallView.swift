@@ -11,8 +11,11 @@ public struct PaywallView: View {
     @State private var errorMessage: String? = nil
 
     private let storeKit = StoreKitManager.shared
+    public let featureContext: String?
 
-    public init() {}
+    public init(featureContext: String? = nil) {
+        self.featureContext = featureContext
+    }
 
     public var body: some View {
         NavigationStack {
@@ -31,7 +34,7 @@ public struct PaywallView: View {
                                 .font(.system(size: 26, weight: .bold))
                                 .foregroundStyle(MateTheme.opticWhite)
 
-                            Text(storeKit.isWhitelisted ? "This device is verified with complete access to intelligent scheduling, natural language capture, and zero-telemetry calendar automation." : "Empower your daily productivity with intelligent time-blocking and automated calendar orchestration.")
+                            Text(headerSubtitle)
                                 .font(.subheadline)
                                 .foregroundStyle(MateTheme.silverMuted)
                                 .multilineTextAlignment(.center)
@@ -58,15 +61,30 @@ public struct PaywallView: View {
                                 .tint(MateTheme.opticWhite)
                                 .padding()
                         } else {
-                            HStack(spacing: 12) {
-                                ForEach(Array(products.enumerated()), id: \.element.id) { index, product in
+                            VStack(spacing: 12) {
+                                HStack(spacing: 12) {
+                                    ForEach(Array(products.enumerated()), id: \.element.id) { index, product in
+                                        if product.planKind != .lifetime {
+                                            PlanCard(
+                                                title: product.planKind == .annual ? "Annual" : "Monthly",
+                                                price: product.displayPrice,
+                                                badge: product.planKind == .annual ? "SAVE 58% · 7D FREE" : nil,
+                                                isSelected: selectedIndex == index
+                                            ) {
+                                                selectedIndex = index
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if let lifetimeEntry = products.enumerated().first(where: { $0.element.planKind == .lifetime }) {
                                     PlanCard(
-                                        title: product.isAnnual ? "Annual" : "Monthly",
-                                        price: product.displayPrice,
-                                        badge: product.isAnnual ? "SAVE 58% + 7D FREE" : nil,
-                                        isSelected: selectedIndex == index
+                                        title: "Lifetime",
+                                        price: lifetimeEntry.element.displayPrice,
+                                        badge: "PAY ONCE · BEST VALUE",
+                                        isSelected: selectedIndex == lifetimeEntry.offset
                                     ) {
-                                        selectedIndex = index
+                                        selectedIndex = lifetimeEntry.offset
                                     }
                                 }
                             }
@@ -90,7 +108,7 @@ public struct PaywallView: View {
                                         ProgressView()
                                             .tint(MateTheme.pureBlack)
                                     } else {
-                                        Text(currentIsAnnual ? "Start 7-Day Free Trial" : "Subscribe Now")
+                                        Text(ctaTitle)
                                             .font(.headline.bold())
                                     }
                                 }
@@ -161,9 +179,22 @@ public struct PaywallView: View {
         }
     }
 
-    private var currentIsAnnual: Bool {
-        guard selectedIndex < products.count else { return true }
-        return products[selectedIndex].isAnnual
+    private var headerSubtitle: String {
+        if storeKit.isPro {
+            return storeKit.isWhitelisted
+                ? "This device is verified with complete access to intelligent scheduling, natural language capture, and zero-telemetry calendar automation."
+                : "Your Mate Pro subscription is active with full access to intelligent scheduling and zero-telemetry automation."
+        }
+        return featureContext ?? "Empower your daily productivity with intelligent time-blocking and automated calendar orchestration."
+    }
+
+    private var ctaTitle: String {
+        guard selectedIndex < products.count else { return "Start 7-Day Free Trial" }
+        switch products[selectedIndex].planKind {
+        case .annual: return "Start 7-Day Free Trial"
+        case .monthly: return "Subscribe Monthly"
+        case .lifetime: return "Unlock Lifetime"
+        }
     }
 
     private func executePurchase() {

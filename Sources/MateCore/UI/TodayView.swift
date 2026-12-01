@@ -14,6 +14,9 @@ public struct TodayView: View {
     @State private var showingScannerSheet: Bool = false
     @State private var showingNotesSheet: Bool = false
     @State private var showingCompletedTasks: Bool = false
+    @State private var showingPaywallSheet: Bool = false
+    @State private var paywallFeatureContext: String? = nil
+    @State private var showingWeeklyInsightsSheet: Bool = false
     @State private var availabilityMessage: String = ""
     @State private var toastBanner: String? = nil
 
@@ -160,13 +163,9 @@ public struct TodayView: View {
             }
             .sheet(isPresented: $showingPlanSheet) {
                 PlanView(tasks: todayTasks, existingBlocks: todayScheduledBlocks, targetDate: Date()) { proposal in
+                    StoreKitManager.shared.recordFreeOptimizeRun()
                     store.applyProposal(proposal, targetDate: Date())
-                    withAnimation {
-                        toastBanner = "✓ Schedule optimized (\(proposal.scheduledBlocks.count) tasks planned)"
-                    }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                        withAnimation { toastBanner = nil }
-                    }
+                    showToast("✓ Schedule optimized (\(proposal.scheduledBlocks.count) tasks planned)")
                 }
             }
             .sheet(isPresented: $showingScannerSheet) {
@@ -192,6 +191,12 @@ public struct TodayView: View {
             .sheet(isPresented: $showingShareAvailabilitySheet) {
                 ShareAvailabilitySheet(message: availabilityMessage)
             }
+            .sheet(isPresented: $showingPaywallSheet) {
+                PaywallView(featureContext: paywallFeatureContext)
+            }
+            .sheet(isPresented: $showingWeeklyInsightsSheet) {
+                WeeklyInsightsSheet(tasks: store.tasks, scheduledBlocks: store.scheduledBlocks)
+            }
             .task {
                 await syncWithCalendarAndReminders(promptIfNeeded: false)
             }
@@ -211,7 +216,7 @@ public struct TodayView: View {
                 Label("Quick Notes & Scratchpad", systemImage: "note.text")
             }
             Button {
-                showingPlanSheet = true
+                openOptimizeSchedule()
             } label: {
                 Label("Optimize Schedule", systemImage: "sparkles")
             }
@@ -221,9 +226,18 @@ public struct TodayView: View {
                 Label("Suggest Free Time", systemImage: "clock.badge.checkmark")
             }
             Button {
-                showingScannerSheet = true
+                if StoreKitManager.shared.isPro {
+                    showingScannerSheet = true
+                } else {
+                    presentPaywall(context: "Unlock Mate Pro to scan business cards & documents with on-device OCR.")
+                }
             } label: {
                 Label("Scan Card / Document", systemImage: "doc.viewfinder")
+            }
+            Button {
+                showingWeeklyInsightsSheet = true
+            } label: {
+                Label("Weekly Insights", systemImage: "chart.bar.xaxis")
             }
             Button {
                 generateAvailability()
@@ -273,9 +287,15 @@ public struct TodayView: View {
                     .foregroundStyle(MateTheme.opticWhite)
                 Spacer()
                 if !todayTasks.isEmpty {
-                    Text("\(completedTasks.count) of \(todayTasks.count) done")
-                        .font(.system(size: 12, weight: .medium, design: .monospaced))
-                        .foregroundStyle(MateTheme.silverMuted)
+                    Button {
+                        showingWeeklyInsightsSheet = true
+                    } label: {
+                        Text("\(completedTasks.count) of \(todayTasks.count) done")
+                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                            .foregroundStyle(MateTheme.silverMuted)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open Weekly Insights")
                 }
             }
 
@@ -325,6 +345,8 @@ public struct TodayView: View {
         let now = Date()
         let activeBlock = timedCommitments.first(where: { $0.startTime <= now && $0.endTime > now })
         let nextBlock = timedCommitments.first(where: { $0.startTime > now && $0.startTime < endOfToday })
+        let currentHour = calendar.component(.hour, from: now)
+        let workEndHour = UserPreference.load().workEndHour
 
         if let active = activeBlock {
             focusCardShell(
@@ -335,6 +357,19 @@ public struct TodayView: View {
                 subtitle: active.isLocked ? "Calendar commitment" : "Focus session",
                 actionTitle: nil,
                 action: nil
+            )
+        } else if currentHour >= workEndHour && !pendingTasks.isEmpty {
+            let taskWord = pendingTasks.count == 1 ? "task" : "tasks"
+            focusCardShell(
+                eyebrow: "END-OF-DAY WRAP-UP",
+                eyebrowColor: .orange,
+                timeText: "TOMORROW 9:30 AM",
+                title: "\(pendingTasks.count) \(taskWord) left · Defer to tomorrow 9:30 AM",
+                subtitle: "Wrap up today cleanly and start tomorrow morning focused.",
+                actionTitle: "Defer All",
+                action: {
+                    deferAllPendingTasksToTomorrow()
+                }
             )
         } else if let suggestion = topAssistantSuggestion {
             focusCardShell(
@@ -470,7 +505,7 @@ public struct TodayView: View {
                     .accessibilityLabel("Sort by priority")
                 }
                 Button {
-                    showingPlanSheet = true
+                    openOptimizeSchedule()
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "sparkles")
@@ -842,7 +877,7 @@ public struct TodayView: View {
             }
 
         case .reallocatePriority:
-            showingPlanSheet = true
+            openOptimizeSchedule()
 
         case .freeTime:
             if let start = suggestion.suggestedStartTime, let end = suggestion.suggestedEndTime {
@@ -862,6 +897,66 @@ public struct TodayView: View {
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
             withAnimation { toastBanner = nil }
+        }
+    }
+
+    private func openOptimizeSchedule() {
+        if StoreKitManager.shared.canRunFreeOptimizeToday() {
+            showingPlanSheet = true
+        } else {
+            presentPaywall(context: "You used your 1 free daily optimization. Upgrade to Mate Pro for unlimited auto-scheduling.")
+        }
+    }
+
+    private func presentPaywall(context: String) {
+        paywallFeatureContext = context
+        showingPaywallSheet = true
+    }
+
+    private func deferAllPendingTasksToTomorrow() {
+        #if canImport(UIKit)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        #endif
+        let now = Date()
+        let prefs = UserPreference.load()
+        var targetDay = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
+        if prefs.protectWeekends {
+            while calendar.isDateInWeekend(targetDay) {
+                targetDay = calendar.date(byAdding: .day, value: 1, to: targetDay) ?? targetDay
+            }
+        }
+        let rawTarget = calendar.date(bySettingHour: 9, minute: 30, second: 0, of: targetDay) ?? targetDay
+        let snappedTarget = SmartSchedulingEngine.roundDownTo15Minutes(rawTarget, calendar: calendar)
+
+        let pendingIds = Set(pendingTasks.map { $0.id })
+        for idx in store.tasks.indices where pendingIds.contains(store.tasks[idx].id) {
+            store.tasks[idx].deadline = snappedTarget
+            store.tasks[idx].updatedAt = now
+        }
+        store.scheduledBlocks.removeAll { block in
+            !block.isLocked &&
+            block.startTime < endOfToday &&
+            block.taskId.map { pendingIds.contains($0) } == true
+        }
+
+        let count = pendingIds.count
+        let taskWord = count == 1 ? "task" : "tasks"
+        let dayLabel = calendar.isDateInTomorrow(targetDay)
+            ? "tomorrow"
+            : targetDay.formatted(.dateTime.weekday(.wide))
+        showToast("✓ Deferred \(count) \(taskWord) to \(dayLabel) 9:30 AM")
+    }
+
+    private func showToast(_ message: String, duration: TimeInterval = 3.0) {
+        withAnimation {
+            toastBanner = message
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
+            withAnimation {
+                if toastBanner == message {
+                    toastBanner = nil
+                }
+            }
         }
     }
 }
@@ -1390,5 +1485,182 @@ public struct ShareAvailabilitySheet: View {
                 }
             }
         }
+    }
+}
+
+public struct WeeklyInsightsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var showingPaywall: Bool = false
+
+    public let tasks: [TaskItem]
+    public let scheduledBlocks: [TimeBlock]
+
+    private let calendar = Calendar.current
+    private let storeKit = StoreKitManager.shared
+
+    public init(tasks: [TaskItem], scheduledBlocks: [TimeBlock]) {
+        self.tasks = tasks
+        self.scheduledBlocks = scheduledBlocks
+    }
+
+    private var sevenDaysAgo: Date {
+        calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: Date())) ?? Date()
+    }
+
+    private var completedTodayCount: Int {
+        tasks.filter { $0.status == .completed && calendar.isDateInToday($0.updatedAt) }.count
+    }
+
+    private var completedWeekCount: Int {
+        tasks.filter { $0.status == .completed && $0.updatedAt >= sevenDaysAgo }.count
+    }
+
+    private var focusHoursThisWeek: Double {
+        let totalSeconds = scheduledBlocks
+            .filter { !$0.isAllDay && $0.startTime >= sevenDaysAgo && ($0.taskId != nil || !$0.isLocked) }
+            .reduce(0.0) { $0 + max(0, $1.duration) }
+        return totalSeconds / 3600.0
+    }
+
+    private var emailRepliesHandled: Int {
+        tasks.filter { $0.status == .completed && $0.category == "Email Reply" && $0.updatedAt >= sevenDaysAgo }.count
+    }
+
+    public var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("ON-DEVICE PRODUCTIVITY")
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .tracking(1.4)
+                            .foregroundStyle(MateTheme.silverMuted)
+                        Text("Weekly Insights")
+                            .font(.system(size: 28, weight: .bold))
+                            .foregroundStyle(MateTheme.opticWhite)
+                        Text("100% deterministic local stats from your device. Zero telemetry.")
+                            .font(.caption)
+                            .foregroundStyle(MateTheme.silverMuted)
+                    }
+
+                    // Today's Progress (Always visible)
+                    insightCard(
+                        icon: "checkmark.circle.fill",
+                        iconColor: .green,
+                        label: "COMPLETED TODAY",
+                        value: "\(completedTodayCount)",
+                        detail: completedTodayCount == 1 ? "task finished today" : "tasks finished today"
+                    )
+
+                    if storeKit.isPro {
+                        insightCard(
+                            icon: "calendar.badge.checkmark",
+                            iconColor: MateTheme.assistantPulse,
+                            label: "LAST 7 DAYS",
+                            value: "\(completedWeekCount)",
+                            detail: completedWeekCount == 1 ? "task completed this week" : "tasks completed this week"
+                        )
+
+                        insightCard(
+                            icon: "timer",
+                            iconColor: Color.yellow,
+                            label: "FOCUS HOURS SCHEDULED",
+                            value: String(format: "%.1f hrs", focusHoursThisWeek),
+                            detail: "Deep work & planned blocks this week"
+                        )
+
+                        insightCard(
+                            icon: "envelope.fill",
+                            iconColor: MateTheme.opticWhite,
+                            label: "EMAIL REPLIES HANDLED",
+                            value: "\(emailRepliesHandled)",
+                            detail: "Follow-ups completed in the last 7 days"
+                        )
+                    } else {
+                        VStack(spacing: 14) {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 24))
+                                .foregroundStyle(MateTheme.opticWhite)
+                            Text("7-Day Trends & Focus Hours")
+                                .font(.headline)
+                                .foregroundStyle(MateTheme.opticWhite)
+                            Text("Upgrade to Mate Pro to unlock 7-day completion trends, scheduled focus hours, and email follow-up stats.")
+                                .font(.caption)
+                                .foregroundStyle(MateTheme.silverMuted)
+                                .multilineTextAlignment(.center)
+                            Button {
+                                showingPaywall = true
+                            } label: {
+                                Text("Unlock 7-Day Insights")
+                                    .font(.subheadline.bold())
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                                    .background(MateTheme.opticWhite)
+                                    .foregroundStyle(MateTheme.pureBlack)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(20)
+                        .frame(maxWidth: .infinity)
+                        .background(MateTheme.cardBackground)
+                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(MateTheme.microBorder, lineWidth: 1))
+                    }
+                }
+                .padding()
+            }
+            .background(MateTheme.pureBlack.ignoresSafeArea())
+            .navigationTitle("Insights")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                        .foregroundStyle(MateTheme.silverMuted)
+                }
+            }
+            .sheet(isPresented: $showingPaywall) {
+                PaywallView(featureContext: "Unlock Mate Pro for 7-day productivity insights and weekly time-saved trends.")
+            }
+        }
+    }
+
+    private func insightCard(
+        icon: String,
+        iconColor: Color,
+        label: String,
+        value: String,
+        detail: String
+    ) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(size: 22))
+                .foregroundStyle(iconColor)
+                .frame(width: 36, height: 36)
+                .background(MateTheme.elevatedCard)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .tracking(1)
+                    .foregroundStyle(MateTheme.silverMuted)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(MateTheme.slateDim)
+            }
+
+            Spacer()
+
+            Text(value)
+                .font(.system(size: 22, weight: .bold, design: .monospaced))
+                .foregroundStyle(MateTheme.opticWhite)
+        }
+        .padding(16)
+        .background(MateTheme.cardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(MateTheme.microBorder, lineWidth: 1))
     }
 }

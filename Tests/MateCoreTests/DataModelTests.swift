@@ -165,8 +165,35 @@ struct DataModelSerializationTests {
     @Test func testStoreKitProductFetchFallback() async {
         let storeKit = StoreKitManager.shared
         let products = await storeKit.fetchAvailableProducts()
-        #expect(products.count == 2)
-        #expect(products.contains(where: { $0.isAnnual }))
-        #expect(products.contains(where: { !$0.isAnnual }))
+        #expect(products.count == 3)
+        #expect(products.map(\.planKind) == [.annual, .monthly, .lifetime])
+        #expect(products[0].displayPrice == "$14.99 / yr")
+        #expect(products[0].isAnnual == true)
+        #expect(products[1].displayPrice == "$2.99 / mo")
+        #expect(products[1].isAnnual == false)
+        #expect(products[2].displayPrice == "$39.99 once")
+        #expect(products[2].isAnnual == false)
+    }
+
+    @Test func testStoreKitDailyFreeOptimizeQuota() {
+        let suiteName = "com.mate.test.\(UUID().uuidString)"
+        let testDefaults = UserDefaults(suiteName: suiteName)!
+        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+
+        let storeKit = StoreKitManager(defaults: testDefaults)
+        storeKit.setWhitelisted(false)
+        #expect(storeKit.isPro == false)
+
+        let today = Date()
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: today)!
+
+        #expect(storeKit.canRunFreeOptimizeToday(date: today) == true)
+        storeKit.recordFreeOptimizeRun(date: today)
+        #expect(storeKit.canRunFreeOptimizeToday(date: today) == false)
+        #expect(storeKit.canRunFreeOptimizeToday(date: tomorrow) == true)
+
+        // Pro users always have unlimited optimize runs
+        storeKit.setWhitelisted(true)
+        #expect(storeKit.canRunFreeOptimizeToday(date: today) == true)
     }
 }
