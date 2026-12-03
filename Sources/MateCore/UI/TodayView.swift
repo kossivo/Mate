@@ -19,6 +19,8 @@ public struct TodayView: View {
     @State private var showingWeeklyInsightsSheet: Bool = false
     @State private var availabilityMessage: String = ""
     @State private var toastBanner: String? = nil
+    @State private var activeFocusTaskId: UUID? = nil
+    @State private var focusEndTime: Date? = nil
 
     private let availabilityEngine = AvailabilityEngine()
     private let schedulingEngine = SmartSchedulingEngine()
@@ -221,6 +223,11 @@ public struct TodayView: View {
                 Label("Optimize Schedule", systemImage: "sparkles")
             }
             Button {
+                rescueMyDayFromNow()
+            } label: {
+                Label("Rescue My Day (Re-Plan Now)", systemImage: "bolt.badge.clock")
+            }
+            Button {
                 showingSuggestFreeTimeSheet = true
             } label: {
                 Label("Suggest Free Time", systemImage: "clock.badge.checkmark")
@@ -340,6 +347,25 @@ public struct TodayView: View {
         ).first
     }
 
+    private var activeFocusTask: TaskItem? {
+        guard let id = activeFocusTaskId else { return nil }
+        return todayTasks.first { $0.id == id && $0.status != .completed }
+    }
+
+    private var hasBehindScheduleTasks: Bool {
+        let now = Date()
+        let scheduledIds = Set(todayScheduledBlocks.compactMap { $0.taskId })
+        return pendingTasks.contains { task in
+            if let deadline = task.deadline, deadline < now {
+                return true
+            }
+            if !scheduledIds.contains(task.id) && (task.priority == .urgent || task.priority == .high) {
+                return true
+            }
+            return false
+        }
+    }
+
     @ViewBuilder
     private var assistantFocusCard: some View {
         let now = Date()
@@ -348,15 +374,34 @@ public struct TodayView: View {
         let currentHour = calendar.component(.hour, from: now)
         let workEndHour = UserPreference.load().workEndHour
 
-        if let active = activeBlock {
+        if let focusTask = activeFocusTask, let end = focusEndTime, end > now {
+            TimelineView(.periodic(from: now, by: 1)) { context in
+                let remaining = max(0, Int(end.timeIntervalSince(context.date)))
+                let mins = remaining / 60
+                let secs = remaining % 60
+                let countdown = String(format: "%02d:%02d", mins, secs)
+                focusCardShell(
+                    eyebrow: "LIVE FOCUS",
+                    eyebrowColor: .green,
+                    timeText: countdown,
+                    title: focusTask.title,
+                    subtitle: "Stay locked in. Tap Done when finished.",
+                    actionTitle: "Done",
+                    action: {
+                        completeActiveFocusSession(focusTask)
+                    }
+                )
+            }
+        } else if let active = activeBlock {
+            let matchingTask = active.taskId.flatMap { id in todayTasks.first { $0.id == id && $0.status != .completed } }
             focusCardShell(
                 eyebrow: "HAPPENING NOW",
                 eyebrowColor: .green,
                 timeText: active.startTime.formatted(date: .omitted, time: .shortened) + " – " + active.endTime.formatted(date: .omitted, time: .shortened),
                 title: active.title,
-                subtitle: active.isLocked ? "Calendar commitment" : "Focus session",
-                actionTitle: nil,
-                action: nil
+                subtitle: active.isLocked ? "Calendar commitment" : "Scheduled focus session",
+                actionTitle: matchingTask != nil ? "Start Focus" : nil,
+                action: matchingTask.map { task in { startFocusSession(for: task) } }
             )
         } else if currentHour >= workEndHour && !pendingTasks.isEmpty {
             let taskWord = pendingTasks.count == 1 ? "task" : "tasks"
@@ -369,6 +414,18 @@ public struct TodayView: View {
                 actionTitle: "Defer All",
                 action: {
                     deferAllPendingTasksToTomorrow()
+                }
+            )
+        } else if currentHour < workEndHour && hasBehindScheduleTasks && pendingTasks.count >= 2 {
+            focusCardShell(
+                eyebrow: "MID-DAY RESCUE",
+                eyebrowColor: .yellow,
+                timeText: "FROM NOW",
+                title: "Re-plan \(pendingTasks.count) remaining tasks from now",
+                subtitle: "Automatically slots priorities into your remaining 15-min gaps.",
+                actionTitle: "Rescue Day",
+                action: {
+                    rescueMyDayFromNow()
                 }
             )
         } else if let suggestion = topAssistantSuggestion {
@@ -641,6 +698,12 @@ public struct TodayView: View {
             Spacer()
 
             Menu {
+                Button {
+                    startFocusSession(for: task)
+                } label: {
+                    Label("Start Focus (\(Int(task.estimatedDuration / 60))m)", systemImage: "timer")
+                }
+                Divider()
                 ForEach(TaskPriority.allCases, id: \.self) { p in
                     Button {
                         #if canImport(UIKit)
@@ -945,6 +1008,52 @@ public struct TodayView: View {
             ? "tomorrow"
             : targetDay.formatted(.dateTime.weekday(.wide))
         showToast("✓ Deferred \(count) \(taskWord) to \(dayLabel) 9:30 AM")
+    }
+
+    private func startFocusSession(for task: TaskItem) {
+        #if canImport(UIKit)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        #endif
+        let duration = max(15 * 60, task.estimatedDuration)
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+            activeFocusTaskId = task.id
+            focusEndTime = Date().addingTimeInterval(duration)
+        }
+        showToast("▶ Focus started: \(task.title)")
+    }
+
+    private func completeActiveFocusSession(_ task: TaskItem) {
+        #if canImport(UIKit)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        #endif
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+            store.toggleTaskCompletion(task)
+            NotificationManager.shared.updateBadgeCount(store.activeTaskCount)
+            activeFocusTaskId = nil
+            focusEndTime = nil
+        }
+        showToast("✓ Completed: \(task.title)")
+    }
+
+    private func rescueMyDayFromNow() {
+        guard StoreKitManager.shared.canRunFreeOptimizeToday() else {
+            presentPaywall(context: "You used your 1 free daily optimization. Upgrade to Mate Pro for unlimited Mid-Day Rescue.")
+            return
+        }
+        #if canImport(UIKit)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        #endif
+        let now = Date()
+        let proposal = schedulingEngine.schedule(
+            tasks: todayTasks,
+            existingCommitments: lockedMeetingsToday,
+            preferences: UserPreference.load(),
+            targetDate: now,
+            referenceDate: now
+        )
+        store.applyProposal(proposal, targetDate: now)
+        StoreKitManager.shared.recordFreeOptimizeRun()
+        showToast("✓ Rescued day: \(proposal.scheduledBlocks.count) tasks re-slotted from now")
     }
 
     private func showToast(_ message: String, duration: TimeInterval = 3.0) {

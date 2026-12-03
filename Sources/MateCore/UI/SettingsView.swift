@@ -5,6 +5,7 @@ public struct SettingsView: View {
     @State private var workStartTime: Date = Date()
     @State private var workEndTime: Date = Date()
     @State private var iCloudSyncEnabled: Bool = true
+    @State private var morningBriefingEnabled: Bool = UserDefaults.standard.bool(forKey: "com.mate.morningBriefingEnabled")
     @State private var showingPaywall: Bool = false
     @State private var showingExportAlert: Bool = false
     @State private var showingShortcutsGuide: Bool = false
@@ -60,6 +61,21 @@ public struct SettingsView: View {
 
                 Section("Integrations") {
                     Toggle("Private iCloud Sync", isOn: $iCloudSyncEnabled)
+                    Toggle("Morning Briefing (8:30 AM)", isOn: $morningBriefingEnabled)
+                        .onChange(of: morningBriefingEnabled) { _, enabled in
+                            UserDefaults.standard.set(enabled, forKey: "com.mate.morningBriefingEnabled")
+                            if enabled {
+                                let store = DataManager.shared
+                                NotificationManager.shared.scheduleDailyMorningBriefing(
+                                    hour: 8,
+                                    minute: 30,
+                                    taskCount: store.tasks.filter { $0.status != .completed }.count,
+                                    meetingCount: store.scheduledBlocks.filter { $0.isLocked && !$0.isAllDay }.count
+                                )
+                            } else {
+                                NotificationManager.shared.cancelMorningBriefing()
+                            }
+                        }
                     HStack {
                         Text("Apple Calendar")
                         Spacer()

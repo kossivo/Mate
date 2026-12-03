@@ -76,4 +76,49 @@ public final class NotificationManager: @unchecked Sendable {
             UNUserNotificationCenter.current().setBadgeCount(count) { _ in }
         }
     }
+
+    /// Schedules a daily Morning Briefing notification summarizing today's priorities and commitments.
+    public func scheduleDailyMorningBriefing(hour: Int = 8, minute: Int = 30, taskCount: Int, meetingCount: Int) {
+        guard isSupportedEnvironment else { return }
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: ["mate-morning-briefing"])
+
+        let content = UNMutableNotificationContent()
+        content.title = "Good Morning — Today's Mate Briefing"
+        if meetingCount == 0 && taskCount == 0 {
+            content.body = "Your schedule is clear today. Tap to capture your top priorities."
+        } else {
+            content.body = "You have \(taskCount) tasks and \(meetingCount) commitments today. Tap to review your plan."
+        }
+        content.sound = .default
+
+        var dateComponents = DateComponents()
+        dateComponents.hour = hour
+        dateComponents.minute = minute
+        let trigger = UNCalendarNotificationTrigger(dateMatching: dateComponents, repeats: true)
+        let request = UNNotificationRequest(identifier: "mate-morning-briefing", content: content, trigger: trigger)
+        center.add(request) { _ in }
+    }
+
+    public func cancelMorningBriefing() {
+        guard isSupportedEnvironment else { return }
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["mate-morning-briefing"])
+    }
+
+    /// Schedules a 15-minute pre-meeting prep alert before a locked calendar commitment.
+    public func schedulePreMeetingPrep(meetingTitle: String, startTime: Date, id: UUID) {
+        let alertTime = startTime.addingTimeInterval(-15 * 60)
+        guard alertTime > Date(), isSupportedEnvironment else { return }
+        let center = UNUserNotificationCenter.current()
+
+        let content = UNMutableNotificationContent()
+        content.title = "In 15 mins: \(meetingTitle)"
+        content.body = "Wrap up your current focus block and prep for \(meetingTitle)."
+        content.sound = .default
+
+        let comp = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: alertTime)
+        let trigger = UNCalendarNotificationTrigger(dateMatching: comp, repeats: false)
+        let request = UNNotificationRequest(identifier: "prep-\(id.uuidString)", content: content, trigger: trigger)
+        center.add(request) { _ in }
+    }
 }

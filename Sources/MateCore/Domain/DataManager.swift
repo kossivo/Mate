@@ -144,6 +144,9 @@ public final class DataManager: ObservableObject {
     public func addBlock(_ block: TimeBlock) {
         scheduledBlocks.append(block)
         scheduledBlocks.sort { $0.startTime < $1.startTime }
+        if block.isLocked && !block.isAllDay {
+            NotificationManager.shared.schedulePreMeetingPrep(meetingTitle: block.title, startTime: block.startTime, id: block.id)
+        }
     }
 
     public func removeBlock(withId id: UUID) {
