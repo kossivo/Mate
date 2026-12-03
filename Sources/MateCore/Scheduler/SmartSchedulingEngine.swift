@@ -82,15 +82,33 @@ public final class SmartSchedulingEngine: @unchecked Sendable {
         let dayEnd = Self.roundDownTo15Minutes(rawDayEnd, calendar: calendar)
 
         // 2. Extract busy intervals from existing commitments that overlap with targetDate (excluding all-day events / holidays)
-        let sortedCommitments = existingCommitments
+        var effectiveCommitments = existingCommitments
+        if let breakStartH = preferences.breakStartHour,
+           let breakEndH = preferences.breakEndHour,
+           breakStartH < breakEndH,
+           let breakStart = calendar.date(bySettingHour: breakStartH, minute: 0, second: 0, of: targetDate),
+           let breakEnd = calendar.date(bySettingHour: breakEndH, minute: 0, second: 0, of: targetDate) {
+            effectiveCommitments.append(TimeBlock(
+                title: "Lunch Break",
+                startTime: breakStart,
+                endTime: breakEnd,
+                isLocked: true,
+                category: "Break"
+            ))
+        }
+
+        let sortedCommitments = effectiveCommitments
             .filter { !$0.isAllDay && $0.endTime > dayStart && $0.startTime < dayEnd }
             .sorted { $0.startTime < $1.startTime }
 
-        // Check for internal conflicts within existing commitments
-        for i in 0..<sortedCommitments.count {
-            for j in (i + 1)..<sortedCommitments.count {
-                let first = sortedCommitments[i]
-                let second = sortedCommitments[j]
+        // Check for internal conflicts within existing commitments (excluding synthetic Lunch Break)
+        let realCommitments = existingCommitments
+            .filter { !$0.isAllDay && $0.endTime > dayStart && $0.startTime < dayEnd }
+            .sorted { $0.startTime < $1.startTime }
+        for i in 0..<realCommitments.count {
+            for j in (i + 1)..<realCommitments.count {
+                let first = realCommitments[i]
+                let second = realCommitments[j]
                 if first.endTime > second.startTime {
                     conflicts.append("Existing commitment conflict between '\(first.title)' and '\(second.title)'")
                 }
@@ -112,13 +130,14 @@ public final class SmartSchedulingEngine: @unchecked Sendable {
         let bufferSec = Double(max(0, preferences.meetingBufferMinutes) * 60)
 
         for block in sortedCommitments {
+            let effectiveBuffer = block.title == "Lunch Break" ? 0 : bufferSec
             // Apply buffer before meeting snapped down to 15m
-            let bufferedStart = Self.roundDownTo15Minutes(block.startTime.addingTimeInterval(-bufferSec), calendar: calendar)
+            let bufferedStart = Self.roundDownTo15Minutes(block.startTime.addingTimeInterval(-effectiveBuffer), calendar: calendar)
             if pointer < bufferedStart {
                 availableSlots.append((start: pointer, end: bufferedStart))
             }
             // Apply buffer after meeting snapped up to 15m
-            let bufferedEnd = Self.roundUpTo15Minutes(block.endTime.addingTimeInterval(bufferSec), calendar: calendar)
+            let bufferedEnd = Self.roundUpTo15Minutes(block.endTime.addingTimeInterval(effectiveBuffer), calendar: calendar)
             if pointer < bufferedEnd {
                 pointer = bufferedEnd
             }

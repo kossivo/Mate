@@ -70,11 +70,36 @@ public struct UniversalCaptureView: View {
     // MARK: - Subviews
 
     private var headerAndDictation: some View {
-        HStack {
-            Text("Quick Capture or Voice")
+        HStack(spacing: 8) {
+            Text("Quick Capture")
                 .font(.headline.bold())
                 .foregroundStyle(MateTheme.opticWhite)
             Spacer()
+            #if canImport(UIKit)
+            Button {
+                if let clip = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !clip.isEmpty {
+                    let lower = clip.lowercased()
+                    if lower.contains("@") || lower.contains("subject:") || lower.contains("from:") {
+                        inputText = "Reply email: \(clip.prefix(120))"
+                    } else {
+                        inputText = String(clip.prefix(160))
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "doc.on.clipboard")
+                        .font(.caption.bold())
+                    Text("Paste")
+                        .font(.caption.bold())
+                }
+                .foregroundStyle(MateTheme.opticWhite)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(MateTheme.elevatedCard)
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(MateTheme.microBorder, lineWidth: 1))
+            }
+            #endif
             Button {
                 voiceManager.toggleRecording { transcribed in
                     inputText = transcribed

@@ -156,6 +156,8 @@ public struct UserPreference: Codable, Sendable, Equatable {
     public var protectWeekends: Bool
     public var focusStartHour: Int?
     public var focusEndHour: Int?
+    public var breakStartHour: Int?
+    public var breakEndHour: Int?
 
     public init(
         workStartHour: Int = 9,
@@ -166,7 +168,9 @@ public struct UserPreference: Codable, Sendable, Equatable {
         meetingBufferMinutes: Int = 10,
         protectWeekends: Bool = true,
         focusStartHour: Int? = 10,
-        focusEndHour: Int? = 12
+        focusEndHour: Int? = 12,
+        breakStartHour: Int? = 12,
+        breakEndHour: Int? = 13
     ) {
         self.workStartHour = workStartHour
         self.workStartMinute = workStartMinute
@@ -177,6 +181,8 @@ public struct UserPreference: Codable, Sendable, Equatable {
         self.protectWeekends = protectWeekends
         self.focusStartHour = focusStartHour
         self.focusEndHour = focusEndHour
+        self.breakStartHour = breakStartHour
+        self.breakEndHour = breakEndHour
     }
 
     enum CodingKeys: String, CodingKey {
@@ -189,6 +195,8 @@ public struct UserPreference: Codable, Sendable, Equatable {
         case protectWeekends
         case focusStartHour
         case focusEndHour
+        case breakStartHour
+        case breakEndHour
     }
 
     public init(from decoder: Decoder) throws {
@@ -202,6 +210,8 @@ public struct UserPreference: Codable, Sendable, Equatable {
         self.protectWeekends = try container.decodeIfPresent(Bool.self, forKey: .protectWeekends) ?? true
         self.focusStartHour = try container.decodeIfPresent(Int.self, forKey: .focusStartHour)
         self.focusEndHour = try container.decodeIfPresent(Int.self, forKey: .focusEndHour)
+        self.breakStartHour = try container.decodeIfPresent(Int.self, forKey: .breakStartHour) ?? 12
+        self.breakEndHour = try container.decodeIfPresent(Int.self, forKey: .breakEndHour) ?? 13
     }
 
     public static let userDefaultsKey = "mate_user_preferences"

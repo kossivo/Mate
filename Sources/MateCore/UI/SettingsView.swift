@@ -57,6 +57,15 @@ public struct SettingsView: View {
                         .onChange(of: preferences.protectWeekends) { _, _ in
                             preferences.save()
                         }
+
+                    Toggle("Protect Lunch Break (12:00 – 13:00)", isOn: Binding(
+                        get: { preferences.breakStartHour != nil },
+                        set: { enabled in
+                            preferences.breakStartHour = enabled ? 12 : nil
+                            preferences.breakEndHour = enabled ? 13 : nil
+                            preferences.save()
+                        }
+                    ))
                 }
 
                 Section("Integrations") {

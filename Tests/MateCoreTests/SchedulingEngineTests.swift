@@ -382,4 +382,38 @@ struct SmartSchedulingEngineTests {
         let hour = calendar.component(.hour, from: proposal.scheduledBlocks[0].startTime)
         #expect(hour == 16, "Low-priority 15m task should use the 16:30 gap instead of fragmenting the 10-12 focus window")
     }
+
+    @Test func testLunchBreakIsProtectedDuringScheduling() {
+        let engine = SmartSchedulingEngine()
+        let calendar = Calendar(identifier: .gregorian)
+        var comp = DateComponents()
+        comp.year = 2026
+        comp.month = 12
+        comp.day = 3
+        comp.hour = 9
+        comp.minute = 0
+        let targetDate = calendar.date(from: comp)!
+
+        // Morning busy 09:00 - 12:00, so next open slot with Lunch Break (12:00 - 13:00) must be 13:00!
+        let morningBlock = TimeBlock(
+            title: "Morning Deep Work",
+            startTime: calendar.date(bySettingHour: 9, minute: 0, second: 0, of: targetDate)!,
+            endTime: calendar.date(bySettingHour: 12, minute: 0, second: 0, of: targetDate)!,
+            isLocked: true
+        )
+
+        let task = TaskItem(title: "Review PRs", estimatedDuration: 30 * 60, priority: .high)
+        let prefs = UserPreference(workStartHour: 9, workEndHour: 17, meetingBufferMinutes: 0, breakStartHour: 12, breakEndHour: 13)
+
+        let proposal = engine.schedule(
+            tasks: [task],
+            existingCommitments: [morningBlock],
+            preferences: prefs,
+            targetDate: targetDate
+        )
+
+        #expect(proposal.scheduledBlocks.count == 1)
+        let startHour = calendar.component(.hour, from: proposal.scheduledBlocks[0].startTime)
+        #expect(startHour == 13, "Lunch break 12:00-13:00 must be protected, scheduling task at 13:00")
+    }
 }
