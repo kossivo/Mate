@@ -311,4 +311,75 @@ struct SmartSchedulingEngineTests {
         #expect(proposal.scheduledBlocks.contains(where: { $0.title == "Floating Backlog Task" }))
         #expect(!proposal.scheduledBlocks.contains(where: { $0.title == "Task Due Tomorrow" }))
     }
+
+    @Test func testOverdueTaskIsStillScheduledInEarliestSlot() {
+        let engine = SmartSchedulingEngine()
+        let calendar = Calendar(identifier: .gregorian)
+        var comp = DateComponents()
+        comp.year = 2026
+        comp.month = 12
+        comp.day = 3
+        comp.hour = 14
+        comp.minute = 0
+        let now = calendar.date(from: comp)!
+
+        let overdueDeadline = calendar.date(bySettingHour: 10, minute: 0, second: 0, of: now)!
+        var overdueTask = TaskItem(title: "Overdue Client Proposal", estimatedDuration: 30 * 60, priority: .high)
+        overdueTask.deadline = overdueDeadline
+
+        let prefs = UserPreference(workStartHour: 9, workEndHour: 17, meetingBufferMinutes: 0)
+        let proposal = engine.schedule(
+            tasks: [overdueTask],
+            existingCommitments: [],
+            preferences: prefs,
+            targetDate: now,
+            referenceDate: now
+        )
+
+        #expect(proposal.scheduledBlocks.count == 1)
+        #expect(proposal.unscheduledTasks.isEmpty)
+        #expect(proposal.scheduledBlocks[0].startTime == now)
+    }
+
+    @Test func testLowPriorityShortTaskUsesBestFitOutsideFocusWindow() {
+        let engine = SmartSchedulingEngine()
+        let calendar = Calendar(identifier: .gregorian)
+        var comp = DateComponents()
+        comp.year = 2026
+        comp.month = 12
+        comp.day = 3
+        comp.hour = 9
+        comp.minute = 0
+        let targetDate = calendar.date(from: comp)!
+
+        // Meeting 09:00 - 10:00 and 12:00 - 16:30, leaving:
+        // 1) Prime Focus Window: 10:00 - 12:00 (2 hours)
+        // 2) Small Gap: 16:30 - 17:00 (30 mins)
+        let m1 = TimeBlock(
+            title: "Morning Sync",
+            startTime: calendar.date(bySettingHour: 9, minute: 0, second: 0, of: targetDate)!,
+            endTime: calendar.date(bySettingHour: 10, minute: 0, second: 0, of: targetDate)!,
+            isLocked: true
+        )
+        let m2 = TimeBlock(
+            title: "Afternoon Workshop",
+            startTime: calendar.date(bySettingHour: 12, minute: 0, second: 0, of: targetDate)!,
+            endTime: calendar.date(bySettingHour: 16, minute: 30, second: 0, of: targetDate)!,
+            isLocked: true
+        )
+
+        let lowQuickTask = TaskItem(title: "Tidy inbox", estimatedDuration: 15 * 60, priority: .low)
+        let prefs = UserPreference(workStartHour: 9, workEndHour: 17, meetingBufferMinutes: 0, focusStartHour: 10, focusEndHour: 12)
+
+        let proposal = engine.schedule(
+            tasks: [lowQuickTask],
+            existingCommitments: [m1, m2],
+            preferences: prefs,
+            targetDate: targetDate
+        )
+
+        #expect(proposal.scheduledBlocks.count == 1)
+        let hour = calendar.component(.hour, from: proposal.scheduledBlocks[0].startTime)
+        #expect(hour == 16, "Low-priority 15m task should use the 16:30 gap instead of fragmenting the 10-12 focus window")
+    }
 }

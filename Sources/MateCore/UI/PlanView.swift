@@ -28,7 +28,7 @@ public struct PlanView: View {
         let calendar = Calendar.current
         let startOfDay = calendar.startOfDay(for: targetDate)
         guard let endOfDay = calendar.date(byAdding: .day, value: 1, to: startOfDay) else { return [] }
-        let existingTimed = existingBlocks.filter { !$0.isAllDay && $0.endTime > startOfDay && $0.startTime < endOfDay }
+        let existingTimed = existingBlocks.filter { $0.isLocked && !$0.isAllDay && $0.endTime > startOfDay && $0.startTime < endOfDay }
         let existingIds = Set(existingTimed.map { $0.id })
         let newBlocks = proposal.scheduledBlocks.filter { !existingIds.contains($0.id) && $0.endTime > startOfDay && $0.startTime < endOfDay }
         return (existingTimed + newBlocks).sorted { $0.startTime < $1.startTime }
@@ -147,9 +147,10 @@ public struct PlanView: View {
         let prefs = UserPreference.load()
         let calendar = Calendar.current
         let refDate: Date? = calendar.isDateInToday(targetDate) ? Date() : nil
+        let lockedCommitments = existingBlocks.filter { $0.isLocked || $0.isAllDay }
         proposal = engine.schedule(
             tasks: candidateTasks,
-            existingCommitments: existingBlocks,
+            existingCommitments: lockedCommitments,
             preferences: prefs,
             targetDate: targetDate,
             referenceDate: refDate,
